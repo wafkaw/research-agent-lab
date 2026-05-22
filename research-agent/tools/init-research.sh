@@ -1,0 +1,60 @@
+#!/bin/bash
+# init-research.sh - 初始化一个新的研究项目
+# Usage: bash init-research.sh "研究题目" "topic-slug"
+# Delegates state.json creation to manage-state.py for consistency.
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+TOPIC="$1"
+SLUG="$2"
+
+if [ -z "$TOPIC" ] || [ -z "$SLUG" ]; then
+    echo "Usage: bash init-research.sh \"研究题目\" \"topic-slug\""
+    exit 1
+fi
+
+RESEARCH_DIR="$PROJECT_DIR/research/$SLUG"
+
+# Delegate directory creation and state.json to manage-state.py
+# (manage-state.py uses relative paths, so run from project directory)
+(cd "$PROJECT_DIR" && python tools/manage-state.py init "$SLUG" "$TOPIC")
+
+# Create plan.md template
+cat > "$RESEARCH_DIR/plan.md" << PLAN
+# 研究计划书
+
+## 研究题目
+$TOPIC
+
+## 研究问题
+### 主问题
+[待定义]
+
+### 子问题
+1. [待定义]
+2. [待定义]
+3. [待定义]
+
+## 研究范围
+- **时间范围**: 
+- **地域范围**: 
+- **学科视角**: 
+- **概念界定**: 
+
+## 研究意义
+[待填写]
+
+## 初步假设
+[待填写]
+
+## 方法论
+[待填写]
+PLAN
+
+echo "✅ 研究项目已初始化: $RESEARCH_DIR"
+echo ""
+echo "📋 目录结构:"
+find "$RESEARCH_DIR" -type f -o -type d | sort
+echo ""
+echo "🚀 下一步: 从 Phase 1 开始研究"
+echo "   查看 phases/01-topic-definition.md"

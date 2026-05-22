@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""
+search.py - 统一学术搜索客户端
+
+Usage:
+  python tools/search.py search <source> "<query>" [--limit N] [--year-from YYYY] [--lang en|zh]
+  python tools/search.py cite <source> <paper_id> --direction forward|backward
+  python tools/search.py lookup <source> <paper_id>
+
+归一化输出: JSON array of SourceEntry, 按 citation_count 降序 (null 排末尾)
+"""
+
+import argparse
+import json
+import os
+import random
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.parse
+import urllib.error
+import xml.etree.ElementTree as ET
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+SOURCES_PATH = os.path.join(PROJECT_DIR, "sources.json")
+
+
+def load_sources():
+    with open(SOURCES_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_source_config(source_id):
+    sources = load_sources()
+    for s in sources["sources"]:
+        if s["id"] == source_id:
+            return s
+    print(json.dumps({"error": f"未知数据源: {source_id}", "available": [s["id"] for s in sources["sources"]]}))
+    sys.exit(1)
+
+
+def http_get(url, timeout=30, max_retries=3, rate_limit_delay_ms=6000):
+    """带重试和速率限制的 HTTP GET。处理 SSL、429、通用网络错误。"""
+    last_error = None
+    context = None
+    for attempt in range(max_retries):
+        try:
+            if attempt > 0:
+                backoff = min(2 ** (attempt + 1), 30)
+                time.sleep(backoff)
+            else:
+                time.sleep(rate_limit_delay_ms / 1000.0)
+            req = urllib.request.Request(url, headers={"User-Agent": "ResearchAgent/1.0 (mailto:research@example.com)"})
+            with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:
+                return resp.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            last_error = e
+            if e.code == 429:
+                retry_after = e.headers.get("Retry-After", "")
+                wait = int(retry_after) if retry_after.isdigit() else min(2 ** (attempt + 2), 60)
+                time.sleep(wait)
+                continue
+            if e.code >= 500:
+                time.sleep(2)
+                continue
+            print(json.dumps({"error": f"HTTP {e.code}: {e.reason}", "url": url}, ensure_ascii=False))
+            sys.exit(1)
+        except urllib.error.URLError as e:
+            last_error = e
+            reason = str(e.reason)
+            if "CERTIFICATE" in reason.upper() or "SSL" in reason.upper():
+                context = ssl._create_unverified_context()
+                continue
+            if attempt < max_retries - 1:
+                continue
+        except (ssl.SSLError, OSError) as e:
+            last_error = e
+            if "CERTIFICATE" in str(e).upper() or "SSL" in str(e).upper():
+                context = ssl._create_unverified_context()
+                continue
+            if attempt < max_retries - 1:
+                continue
+    print(json.dumps({"error": f"请求失败 (重试{max_retries}次): {last_error}", "url": url}, ensure_ascii=False))
+    sys.exit(1)
+
+
+def get_tool_config(source_config):
+    """从 source config 提取 tool_config，补上默认值"""
+    tc = source_config.get("tool_config", {})
+    return {
+        "rate_limit_delay_ms": tc.get("rate_limit_delay_ms", 6000),
+        "max_retries": tc.get("max_retries", 3),
+        "timeout": tc.get("timeout_s", 30),
+    }
+
+
+# ─── Semantic Scholar ────────────────────────────────────────────
+
+def search_semantic_scholar(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    fields = "title,authors,year,abstract,venue,citationCount,externalIds,url,publicationTypes"
+    params = {"query": query, "limit": limit, "fields": fields}
+    if year_from:
+        params["year"] = f"{year_from}-"
+    url = f"{config['api']['base']}/paper/search?{urllib.parse.urlencode(params)}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for paper in data.get("data", []):
+        authors = [{"name": a.get("name", ""), "affiliation": a.get("affiliation")} for a in paper.get("authors", [])]
+        results.append({
+            "id": f"semantic-scholar:{paper.get('paperId', '')}",
+            "title": paper.get("title", ""),
+            "authors": authors,
+            "year": paper.get("year"),
+            "abstract": paper.get("abstract", ""),
+            "citation_count": paper.get("citationCount"),
+            "source_type": normalize_source_type(paper.get("publicationTypes", [])),
+            "venue": paper.get("venue", {}).get("name", "") if isinstance(paper.get("venue"), dict) else (paper.get("venue") or ""),
+            "external_ids": paper.get("externalIds", {}),
+            "source": "semantic-scholar",
+            "url": paper.get("url", ""),
+        })
+    return results
+
+
+def cite_semantic_scholar(config, paper_id, direction):
+    tc = get_tool_config(config)
+    fields = "title,authors,year,abstract,venue,citationCount,externalIds,url,publicationTypes"
+    endpoint = "citations" if direction == "forward" else "references"
+    url = f"{config['api']['base']}/paper/{paper_id}/{endpoint}?limit=50&fields={fields}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for paper in data.get("data", []):
+        citing = paper.get("citingPaper") if direction == "forward" else paper.get("citedPaper")
+        if citing is None:
+            citing = paper
+        authors = [{"name": a.get("name", ""), "affiliation": a.get("affiliation")} for a in citing.get("authors", [])]
+        results.append({
+            "id": f"semantic-scholar:{citing.get('paperId', '')}",
+            "title": citing.get("title", ""),
+            "authors": authors,
+            "year": citing.get("year"),
+            "abstract": citing.get("abstract", ""),
+            "citation_count": citing.get("citationCount"),
+            "source_type": normalize_source_type(citing.get("publicationTypes", [])),
+            "venue": citing.get("venue", {}).get("name", "") if citing.get("venue") else "",
+            "external_ids": citing.get("externalIds", {}),
+            "source": "semantic-scholar",
+            "url": citing.get("url", ""),
+        })
+    return results
+
+
+def lookup_semantic_scholar(config, paper_id):
+    tc = get_tool_config(config)
+    fields = "title,authors,year,abstract,venue,citationCount,externalIds,url,publicationTypes"
+    url = f"{config['api']['base']}/paper/{paper_id}?fields={fields}"
+    paper = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    authors = [{"name": a.get("name", ""), "affiliation": a.get("affiliation")} for a in paper.get("authors", [])]
+    return [{
+        "id": f"semantic-scholar:{paper.get('paperId', '')}",
+        "title": paper.get("title", ""),
+        "authors": authors,
+        "year": paper.get("year"),
+        "abstract": paper.get("abstract", ""),
+        "citation_count": paper.get("citationCount"),
+        "source_type": normalize_source_type(paper.get("publicationTypes", [])),
+        "venue": paper.get("venue", {}).get("name", "") if isinstance(paper.get("venue"), dict) else (paper.get("venue") or ""),
+        "external_ids": paper.get("externalIds", {}),
+        "source": "semantic-scholar",
+        "url": paper.get("url", ""),
+    }]
+
+
+# ─── OpenAlex ────────────────────────────────────────────────────
+
+OA_TYPE_MAP = {
+    "journal-article": "journal-article",
+    "proceedings-article": "conference-paper",
+    "book": "book",
+    "book-chapter": "book-chapter",
+    "dissertation": "dissertation",
+    "preprint": "preprint",
+    "report": "report",
+    "review": "review",
+}
+
+
+def search_openalex(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    filters = []
+    if year_from:
+        filters.append(f"from_publication_date:{year_from}-01-01")
+    if lang:
+        filters.append(f"language:{lang}")
+    params = {
+        "search": query,
+        "per_page": limit,
+        "sort": "cited_by_count:desc",
+    }
+    if filters:
+        params["filter"] = ",".join(filters)
+    url = f"{config['api']['base']}/works?{urllib.parse.urlencode(params)}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for work in data.get("results", []):
+        authors = []
+        for a in work.get("authorships", []):
+            name = a.get("author", {}).get("display_name", "")
+            inst = None
+            insts = a.get("institutions", [])
+            if insts:
+                inst = insts[0].get("display_name", "")
+            authors.append({"name": name, "affiliation": inst})
+        oa_type = work.get("type", "")
+        source_type = OA_TYPE_MAP.get(oa_type, oa_type) if oa_type else ""
+        doi = work.get("doi", "")
+        doi_clean = doi.replace("https://doi.org/", "") if doi else ""
+        results.append({
+            "id": f"openalex:{work.get('id', '').split('/')[-1]}",
+            "title": work.get("title", ""),
+            "authors": authors,
+            "year": work.get("publication_year"),
+            "abstract": work.get("abstract", ""),
+            "citation_count": work.get("cited_by_count"),
+            "source_type": source_type,
+            "venue": safe_venue(work),
+            "external_ids": {"doi": doi_clean} if doi_clean else {},
+            "source": "openalex",
+            "url": doi if doi else "",
+        })
+    return results
+
+
+def cite_openalex(config, paper_id, direction):
+    tc = get_tool_config(config)
+    oa_id = f"W{paper_id}" if not paper_id.startswith("W") else paper_id
+    if direction == "forward":
+        url = f"{config['api']['base']}/works?filter=cites:{oa_id}&sort=cited_by_count:desc&per_page=50"
+    else:
+        url = f"{config['api']['base']}/works/{oa_id}?select=referenced_works"
+        data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+        ref_ids = data.get("referenced_works", [])
+        results = []
+        for ref_url in ref_ids:
+            ref_data = json.loads(http_get(ref_url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+            results.extend(openalex_work_to_entry(ref_data))
+        return results
+    return search_openalex_raw(url, config)
+
+
+def search_openalex_raw(url, config):
+    tc = get_tool_config(config)
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for work in data.get("results", []):
+        results.append(openalex_work_to_entry(work))
+    return results
+
+
+def openalex_work_to_entry(work):
+    authors = []
+    for a in work.get("authorships", []):
+        name = a.get("author", {}).get("display_name", "")
+        inst = None
+        insts = a.get("institutions", [])
+        if insts:
+            inst = insts[0].get("display_name", "")
+        authors.append({"name": name, "affiliation": inst})
+    oa_type = work.get("type", "")
+    source_type = OA_TYPE_MAP.get(oa_type, oa_type) if oa_type else ""
+    doi = work.get("doi", "")
+    doi_clean = doi.replace("https://doi.org/", "") if doi else ""
+    return {
+        "id": f"openalex:{work.get('id', '').split('/')[-1]}",
+        "title": work.get("title", ""),
+        "authors": authors,
+        "year": work.get("publication_year"),
+        "abstract": work.get("abstract", ""),
+        "citation_count": work.get("cited_by_count"),
+        "source_type": source_type,
+        "venue": safe_venue(work),
+        "external_ids": {"doi": doi_clean} if doi_clean else {},
+        "source": "openalex",
+        "url": doi if doi else "",
+    }
+
+
+def lookup_openalex(config, paper_id):
+    tc = get_tool_config(config)
+    oa_id = f"W{paper_id}" if not paper_id.startswith("W") else paper_id
+    url = f"{config['api']['base']}/works/{oa_id}"
+    work = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    return [openalex_work_to_entry(work)]
+
+
+# ─── arXiv ───────────────────────────────────────────────────────
+
+ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+
+
+def search_arxiv(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    params = {"search_query": f"all:{query}", "start": 0, "max_results": limit, "sortBy": "relevance"}
+    url = f"{config['api']['base']}/query?{urllib.parse.urlencode(params)}"
+    xml_str = http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"])
+    return parse_arxiv_xml(xml_str)
+
+
+def lookup_arxiv(config, paper_id):
+    tc = get_tool_config(config)
+    params = {"id_list": paper_id}
+    url = f"{config['api']['base']}/query?{urllib.parse.urlencode(params)}"
+    xml_str = http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"])
+    return parse_arxiv_xml(xml_str)
+
+
+def parse_arxiv_xml(xml_str):
+    results = []
+    root = ET.fromstring(xml_str)
+    for entry in root.findall("atom:entry", ARXIV_NS):
+        arxiv_id_full = entry.find("atom:id", ARXIV_NS).text or ""
+        arxiv_id = arxiv_id_full.split("/abs/")[-1] if "/abs/" in arxiv_id_full else arxiv_id_full
+        title = entry.find("atom:title", ARXIV_NS).text or ""
+        title = " ".join(title.split())
+        abstract = entry.find("atom:summary", ARXIV_NS).text or ""
+        abstract = " ".join(abstract.split())
+        published = entry.find("atom:published", ARXIV_NS).text or ""
+        year = int(published[:4]) if published else None
+        authors = []
+        for author in entry.findall("atom:author", ARXIV_NS):
+            name = author.find("atom:name", ARXIV_NS).text or ""
+            authors.append({"name": name, "affiliation": None})
+        primary_cat = ""
+        cat_elem = entry.find("arxiv:primary_category", ARXIV_NS)
+        if cat_elem is not None:
+            primary_cat = cat_elem.get("term", "")
+        results.append({
+            "id": f"arxiv:{arxiv_id}",
+            "title": title,
+            "authors": authors,
+            "year": year,
+            "abstract": abstract,
+            "citation_count": None,
+            "source_type": "preprint",
+            "venue": primary_cat,
+            "external_ids": {"arxiv": arxiv_id},
+            "source": "arxiv",
+            "url": f"https://arxiv.org/abs/{arxiv_id}",
+        })
+    return results
+
+
+# ─── CrossRef ────────────────────────────────────────────────────
+
+CROSSREF_TYPE_MAP = {
+    "journal-article": "journal-article",
+    "proceedings-article": "conference-paper",
+    "book": "book",
+    "book-chapter": "book-chapter",
+    "report": "report",
+    "dataset": "dataset",
+}
+
+
+def search_crossref(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    params = {"query": query, "rows": limit, "select": "DOI,title,author,issued,abstract,container-title,type,URL"}
+    if year_from:
+        params["filter"] = f"from-pub-date:{year_from}"
+    url = f"{config['api']['base']}/works?{urllib.parse.urlencode(params)}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for item in data.get("message", {}).get("items", []):
+        authors = []
+        for a in item.get("author", []):
+            name_parts = [a.get("given", ""), a.get("family", "")]
+            name = " ".join([p for p in name_parts if p])
+            authors.append({"name": name, "affiliation": a.get("affiliation", [{}])[0].get("name") if a.get("affiliation") else None})
+        issued = item.get("issued", {})
+        date_parts = issued.get("date-parts", [[None]])[0] if issued else [None]
+        year = date_parts[0] if date_parts else None
+        cr_type = item.get("type", "")
+        source_type = CROSSREF_TYPE_MAP.get(cr_type, cr_type)
+        doi = item.get("DOI", "")
+        results.append({
+            "id": f"crossref:{doi}",
+            "title": item.get("title", [""])[0] if item.get("title") else "",
+            "authors": authors,
+            "year": year,
+            "abstract": item.get("abstract", ""),
+            "citation_count": None,
+            "source_type": source_type,
+            "venue": item.get("container-title", [""])[0] if item.get("container-title") else "",
+            "external_ids": {"doi": doi},
+            "source": "crossref",
+            "url": f"https://doi.org/{doi}" if doi else "",
+        })
+    return results
+
+
+def lookup_crossref(config, paper_id):
+    tc = get_tool_config(config)
+    doi = urllib.parse.quote(paper_id, safe="")
+    url = f"{config['api']['base']}/works/{doi}"
+    item = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"])).get("message", {})
+    if not item:
+        print(json.dumps({"error": f"CrossRef DOI 未找到: {paper_id}"}))
+        sys.exit(1)
+    authors = []
+    for a in item.get("author", []):
+        name_parts = [a.get("given", ""), a.get("family", "")]
+        name = " ".join([p for p in name_parts if p])
+        authors.append({"name": name, "affiliation": a.get("affiliation", [{}])[0].get("name") if a.get("affiliation") else None})
+    issued = item.get("issued", {})
+    date_parts = issued.get("date-parts", [[None]])[0] if issued else [None]
+    year = date_parts[0] if date_parts else None
+    cr_type = item.get("type", "")
+    source_type = CROSSREF_TYPE_MAP.get(cr_type, cr_type)
+    doi_val = item.get("DOI", "")
+    return [{
+        "id": f"crossref:{doi_val}",
+        "title": item.get("title", [""])[0] if item.get("title") else "",
+        "authors": authors,
+        "year": year,
+        "abstract": item.get("abstract", ""),
+        "citation_count": None,
+        "source_type": source_type,
+        "venue": item.get("container-title", [""])[0] if item.get("container-title") else "",
+        "external_ids": {"doi": doi_val},
+        "source": "crossref",
+        "url": f"https://doi.org/{doi_val}" if doi_val else "",
+    }]
+
+
+# ─── Helpers ─────────────────────────────────────────────────────
+
+def safe_get(d, key, default=""):
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if v is not None else default
+
+
+def safe_venue(work):
+    loc = work.get("primary_location")
+    if not isinstance(loc, dict):
+        return ""
+    src = loc.get("source")
+    if isinstance(src, dict):
+        return src.get("display_name", "") or ""
+    return src or ""
+
+
+def normalize_source_type(pub_types):
+    if not pub_types:
+        return ""
+    for t in pub_types:
+        t = t.lower()
+        if t in ("journalarticle", "journal-article", "article", "journal_article"):
+            return "journal-article"
+        if t in ("conferencepaper", "conference", "conference-paper"):
+            return "conference-paper"
+        if t in ("review", "literaturereview", "literature-review"):
+            return "review"
+        if t in ("preprint",):
+            return "preprint"
+    return pub_types[0]
+
+
+def sort_by_citation(results):
+    return sorted(results, key=lambda r: (r["citation_count"] is None, -(r["citation_count"] or 0)))
+
+
+def apply_year_filter(results, year_from):
+    if not year_from:
+        return results
+    return [r for r in results if r["year"] is not None and r["year"] >= year_from]
+
+
+# ─── CLI ─────────────────────────────────────────────────────────
+
+def main():
+    parser = argparse.ArgumentParser(description="统一学术搜索客户端")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # search
+    sp = subparsers.add_parser("search", help="搜索文献")
+    sp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, arxiv, crossref)")
+    sp.add_argument("query", help="搜索查询")
+    sp.add_argument("--limit", type=int, default=10, help="返回数量 (默认 10)")
+    sp.add_argument("--year-from", type=int, default=None, help="起始年份过滤")
+    sp.add_argument("--lang", default=None, help="语言过滤 (en, zh)")
+
+    # cite
+    cp = subparsers.add_parser("cite", help="引用追踪")
+    cp.add_argument("source", help="数据源 ID (semantic-scholar, openalex)")
+    cp.add_argument("paper_id", help="论文 ID")
+    cp.add_argument("--direction", required=True, choices=["forward", "backward"], help="前向引用 / 后向引用")
+
+    # lookup
+    lp = subparsers.add_parser("lookup", help="按 ID 查单篇论文详情")
+    lp.add_argument("source", help="数据源 ID")
+    lp.add_argument("paper_id", help="论文 ID (Semantic Scholar ID / OpenAlex ID / arXiv ID / DOI)")
+
+    args = parser.parse_args()
+
+    config = load_source_config(args.source)
+
+    if args.command == "search":
+        results = SEARCH_FUNCS[args.source](config, args.query, limit=args.limit, year_from=args.year_from, lang=args.lang)
+        results = apply_year_filter(results, args.year_from)
+        results = sort_by_citation(results)
+        if args.limit:
+            results = results[:args.limit]
+
+    elif args.command == "cite":
+        if args.source not in ("semantic-scholar", "openalex"):
+            print(json.dumps({"error": f"cite 仅支持 semantic-scholar 和 openalex，不支持 {args.source}"}))
+            sys.exit(1)
+        results = CITE_FUNCS[args.source](config, args.paper_id, args.direction)
+        results = sort_by_citation(results)
+
+    elif args.command == "lookup":
+        results = LOOKUP_FUNCS[args.source](config, args.paper_id)
+
+    print(json.dumps(results, ensure_ascii=False, indent=2))
+
+
+SEARCH_FUNCS = {
+    "semantic-scholar": search_semantic_scholar,
+    "openalex": search_openalex,
+    "arxiv": search_arxiv,
+    "crossref": search_crossref,
+}
+
+CITE_FUNCS = {
+    "semantic-scholar": cite_semantic_scholar,
+    "openalex": cite_openalex,
+}
+
+LOOKUP_FUNCS = {
+    "semantic-scholar": lookup_semantic_scholar,
+    "openalex": lookup_openalex,
+    "arxiv": lookup_arxiv,
+    "crossref": lookup_crossref,
+}
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(\"C:\\\\Users\\\\WU\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" -X utf8 tools/manage-state.py status test-topic)",
+      "Read(//c/Users/WU/.claude/skills/weread/**)",
+      "Bash(python3 scripts/weread.py shelf --per-page 20)",
+      "Bash(python scripts/weread.py shelf --per-page 20)",
+      "Bash(where python *)",
+      "Bash(where python3 *)",
+      "Read(//c/Users/WU/AppData/Local/Programs/Python/**)",
+      "Bash(\"C:\\\\Users\\\\WU\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" scripts/weread.py shelf --per-page 20)",
+      "Bash(PYTHONIOENCODING=utf-8 \"C:\\\\Users\\\\WU\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" scripts/weread.py shelf --per-page 20)",
+      "Bash(PYTHONIOENCODING=utf-8 \"C:\\\\Users\\\\WU\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" scripts/weread.py notes --per-page 10)",
+      "Bash(\"C:\\\\Users\\\\WU\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python314\\\\python.exe\" -X utf8 tools/search.py search semantic-scholar \"machine learning\" --limit 3 --year-from 2022)"
+    ]
+  }
+}

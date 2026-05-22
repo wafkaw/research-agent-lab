@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(python -c \"import sys; print\\(sys.version\\)\")"
+    ]
+  }
+}

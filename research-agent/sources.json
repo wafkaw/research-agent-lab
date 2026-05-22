@@ -1,0 +1,273 @@
+{
+  "version": "1.0",
+  "description": "学术研究数据源注册表。每个来源声明其能力边界、覆盖范围和调用方式。",
+  "tiers": {
+    "1": "首选 — 结构化元数据、可引用追踪、学术质量信号",
+    "2": "补充 — 覆盖Tier-1盲区（中文、书籍、灰色文献）",
+    "3": "兜底 — 通用搜索，需人工筛选，质量不可控"
+  },
+  "sources": [
+    {
+      "id": "semantic-scholar",
+      "name": "Semantic Scholar",
+      "tier": 1,
+      "type": "academic-api",
+      "capabilities": ["search", "abstract", "metadata", "citation-foreward", "citation-backward", "recommendations"],
+      "coverage": {
+        "languages": ["en"],
+        "fields": ["computer-science", "biology", "medicine", "economics", "social-sciences", "physics", "mathematics"],
+        "source_types": ["journal-article", "conference-paper", "preprint", "review"],
+        "timespan": "任意年份，偏重1990以后"
+      },
+      "quality_signals": ["citation_count", "influential_citations", "venue_impact", "field_of_study"],
+      "access": "free",
+      "api": {
+        "base": "https://api.semanticscholar.org/graph/v1",
+        "auth": "none (free tier: 100 req/5min)",
+        "search_endpoint": "/paper/search?query={query}&limit={limit}&fields=title,authors,year,abstract,venue,citationCount,externalIds",
+        "paper_endpoint": "/paper/{paper_id}?fields=title,authors,year,abstract,venue,citationCount,citations,references",
+        "bulk_endpoint": "/paper/search/bulk"
+      },
+      "tool_config": {
+        "rate_limit_delay_ms": 6000,
+        "max_retries": 5,
+        "timeout_s": 30
+      },
+      "best_for": ["英文论文搜索", "引用追踪", "寻找高影响力文献", "某篇论文的后续研究"],
+      "limitations": ["无中文文献", "全文覆盖率低", "人文领域覆盖较弱"]
+    },
+    {
+      "id": "openalex",
+      "name": "OpenAlex",
+      "tier": 1,
+      "type": "academic-api",
+      "capabilities": ["search", "abstract", "metadata", "citation-foreward", "citation-backward", "open-access-filter"],
+      "coverage": {
+        "languages": ["en", "zh", "es", "fr", "de", "ja", "ko"],
+        "fields": ["all-disciplines"],
+        "source_types": ["journal-article", "conference-paper", "book", "book-chapter", "preprint", "dissertation", "report"],
+        "timespan": "任意年份"
+      },
+      "quality_signals": ["citation_count", "open_access", "venue_ranking", "funded_by"],
+      "access": "free",
+      "api": {
+        "base": "https://api.openalex.org",
+        "auth": "none (polite: 10 req/s, 建议加 email 参数)",
+        "search_endpoint": "/works?search={query}&filter=language:{lang},type:{type}&sort=cited_by_count:desc&per_page={limit}",
+        "work_endpoint": "/works/{openalex_id}",
+        "citation_endpoint": "/works?filter=cites:{openalex_id}"
+      },
+      "tool_config": {
+        "rate_limit_delay_ms": 1000,
+        "max_retries": 3,
+        "timeout_s": 30
+      },
+      "best_for": ["跨学科搜索", "中文+英文", "书籍/章节", "开放获取过滤"],
+      "limitations": ["元数据质量参差不齐", "中文文献覆盖不如知网", "部分条目摘要缺失"]
+    },
+    {
+      "id": "arxiv",
+      "name": "arXiv",
+      "tier": 1,
+      "type": "academic-api",
+      "capabilities": ["search", "full-text", "abstract", "metadata"],
+      "coverage": {
+        "languages": ["en"],
+        "fields": ["physics", "mathematics", "computer-science", "statistics", "quantitative-biology", "quantitative-finance", "economics"],
+        "source_types": ["preprint"],
+        "timespan": "1991至今"
+      },
+      "quality_signals": ["version_history", "category_tags", "endorsement_status"],
+      "access": "free",
+      "api": {
+        "base": "https://export.arxiv.org/api",
+        "auth": "none",
+        "search_endpoint": "/query?search_query={field}:{query}&start={offset}&max_results={limit}&sortBy=relevance",
+        "paper_endpoint": "/abs/{arxiv_id}"
+      },
+      "tool_config": {
+        "rate_limit_delay_ms": 3000,
+        "max_retries": 3,
+        "timeout_s": 30
+      },
+      "best_for": ["前沿预印本", "CS/物理/数学", "版本追踪", "快速发布的研究"],
+      "limitations": ["未同行评审", "偏STEM", "无中文", "无引用数据"]
+    },
+    {
+      "id": "crossref",
+      "name": "CrossRef",
+      "tier": 1,
+      "type": "academic-api",
+      "capabilities": ["search", "metadata", "doi-lookup"],
+      "coverage": {
+        "languages": ["all"],
+        "fields": ["all-disciplines"],
+        "source_types": ["journal-article", "conference-paper", "book", "book-chapter", "report", "dataset"],
+        "timespan": "任意年份"
+      },
+      "quality_signals": ["doi_registered", "peer_review_indicator", "retraction_status"],
+      "access": "free",
+      "api": {
+        "base": "https://api.crossref.org",
+        "auth": "none (polite: 建议加 mailto 参数)",
+        "search_endpoint": "/works?query={query}&rows={limit}&select=DOI,title,author,issued,abstract,container-title,type",
+        "work_endpoint": "/works/{doi}"
+      },
+      "tool_config": {
+        "rate_limit_delay_ms": 2000,
+        "max_retries": 3,
+        "timeout_s": 30
+      },
+      "best_for": ["DOI精确查找", "补充元数据", "验证引用信息", "跨学科"],
+      "limitations": ["无引用计数", "无全文", "搜索精度不如Semantic Scholar"]
+    },
+    {
+      "id": "pubmed",
+      "name": "PubMed",
+      "tier": 1,
+      "type": "academic-api",
+      "capabilities": ["search", "abstract", "metadata", "full-text-link"],
+      "coverage": {
+        "languages": ["en"],
+        "fields": ["medicine", "biology", "biochemistry", "neuroscience", "public-health", "psychology"],
+        "source_types": ["journal-article", "review", "clinical-trial", "meta-analysis"],
+        "timespan": "1966至今"
+      },
+      "quality_signals": ["mesh_terms", "publication_type", "peer_reviewed_journal"],
+      "access": "free",
+      "api": {
+        "base": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+        "auth": "none (3 req/sec, 建议申请 API key 提升到 10/sec)",
+        "search_endpoint": "/esearch.fcgi?db=pubmed&term={query}&retmax={limit}&sort=relevance",
+        "fetch_endpoint": "/efetch.fcgi?db=pubmed&id={pmid_list}&rettype=abstract&retmode=xml"
+      },
+      "best_for": ["生物医学", "临床研究", "系统综述/meta分析"],
+      "limitations": ["仅生物医学", "无引用关系", "无中文"]
+    },
+    {
+      "id": "cnki",
+      "name": "中国知网 (CNKI)",
+      "tier": 2,
+      "type": "academic-database",
+      "capabilities": ["search", "abstract", "metadata", "full-text-link"],
+      "coverage": {
+        "languages": ["zh"],
+        "fields": ["all-disciplines"],
+        "source_types": ["journal-article", "dissertation", "conference-paper", "yearbook", "patent", "newspaper"],
+        "timespan": "1915至今"
+      },
+      "quality_signals": ["core_journal_flag", "citation_count", "download_count", "funded_by"],
+      "access": "requires-credentials (机构订阅或个人充值)",
+      "api": {
+        "note": "CNKI无公开API。替代方案: 通过机构VPN + dokobot读取；或使用OpenAlex的中文文献子集作为代理"
+      },
+      "fallback": "openalex",
+      "best_for": ["中文文献", "硕博论文", "国内学术动态"],
+      "limitations": ["无公开API", "付费墙", "英文关键词搜索效果差", "引用数据格式不标准"]
+    },
+    {
+      "id": "wanfang",
+      "name": "万方数据",
+      "tier": 2,
+      "type": "academic-database",
+      "capabilities": ["search", "abstract", "metadata"],
+      "coverage": {
+        "languages": ["zh"],
+        "fields": ["all-disciplines"],
+        "source_types": ["journal-article", "dissertation", "conference-paper", "patent", "standard", "report"],
+        "timespan": "1980至今"
+      },
+      "quality_signals": ["core_journal_flag", "citation_count"],
+      "access": "requires-credentials",
+      "api": {
+        "note": "同CNKI，无公开API。通过机构访问 + dokobot 作为读取工具"
+      },
+      "fallback": "openalex",
+      "best_for": ["中文工程/技术文献", "标准/专利"],
+      "limitations": ["无公开API", "付费墙", "人文社科覆盖不如知网"]
+    },
+    {
+      "id": "google-books",
+      "name": "Google Books",
+      "tier": 2,
+      "type": "book-api",
+      "capabilities": ["search", "metadata", "partial-full-text", "preview"],
+      "coverage": {
+        "languages": ["all"],
+        "fields": ["all-disciplines"],
+        "source_types": ["book"],
+        "timespan": "任意年份"
+      },
+      "quality_signals": ["publisher", "edition", "review_ratings"],
+      "access": "free",
+      "api": {
+        "base": "https://www.googleapis.com/books/v1",
+        "auth": "API key required (免费配额: 1000 req/day)",
+        "search_endpoint": "/volumes?q={query}&maxResults={limit}&langRestrict={lang}",
+        "volume_endpoint": "/volumes/{volume_id}"
+      },
+      "best_for": ["学术专著", "书籍章节内容", "理论框架来源"],
+      "limitations": ["全文预览受限", "API配额低", "学术专著覆盖不完整"]
+    },
+    {
+      "id": "dokobot",
+      "name": "dokobot (Chrome 驱动网页读取)",
+      "tier": 3,
+      "type": "browser-tool",
+      "capabilities": ["search", "full-text", "screenshot", "pagination"],
+      "coverage": {
+        "languages": ["all"],
+        "fields": ["all-disciplines"],
+        "source_types": ["any-webpage"],
+        "timespan": "无限制"
+      },
+      "quality_signals": [],
+      "access": "requires-chrome-extension",
+      "best_for": ["读取付费墙后的内容（需已登录）", "动态渲染页面", "PDF在线预览", "没有API的来源"],
+      "limitations": ["无结构化元数据", "无引用信息", "速度慢", "质量需要人工判断", "无批量能力"]
+    },
+    {
+      "id": "web-search",
+      "name": "WebSearch / WebFetch",
+      "tier": 3,
+      "type": "web-tool",
+      "capabilities": ["search", "fetch"],
+      "coverage": {
+        "languages": ["all"],
+        "fields": ["all-disciplines"],
+        "source_types": ["any-public-webpage"],
+        "timespan": "无限制"
+      },
+      "quality_signals": [],
+      "access": "built-in",
+      "best_for": ["快速补充搜索", "新闻/报告/政策文件", "学者主页/机构页面"],
+      "limitations": ["无结构化元数据", "无法渲染JavaScript", "学术数据库不在索引内", "无法批量"]
+    }
+  ],
+  "routing_rules": {
+    "by_purpose": {
+      "find-foundational-papers": ["semantic-scholar", "openalex"],
+      "find-frontier-research": ["arxiv", "semantic-scholar"],
+      "find-chinese-literature": ["openalex", "cnki-fallback", "wanfang-fallback"],
+      "find-books": ["openalex", "google-books"],
+      "trace-citations-forward": ["semantic-scholar", "openalex"],
+      "trace-citations-backward": ["semantic-scholar", "openalex"],
+      "get-full-text": ["dokobot", "arxiv"],
+      "verify-metadata": ["crossref"],
+      "find-biomedical": ["pubmed", "semantic-scholar"],
+      "general-web-supplement": ["web-search", "dokobot"]
+    },
+    "by_source_type": {
+      "journal-article": ["semantic-scholar", "openalex", "crossref"],
+      "conference-paper": ["semantic-scholar", "openalex"],
+      "preprint": ["arxiv", "semantic-scholar"],
+      "book": ["openalex", "google-books"],
+      "book-chapter": ["openalex", "google-books"],
+      "dissertation": ["openalex", "cnki-fallback"],
+      "review": ["semantic-scholar", "pubmed", "openalex"],
+      "report": ["openalex", "web-search"],
+      "chinese-article": ["openalex", "cnki-fallback", "wanfang-fallback"]
+    },
+    "fallback_chain": "Tier 1 API → Tier 2 专用源 → Tier 3 通用搜索 → 标记为 'needs-verification'"
+  }
+}

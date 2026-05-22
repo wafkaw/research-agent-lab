@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.obsidian/
+.DS_Store
+Thumbs.db
+
+# Generated research content (not source code)
+research/*/output/
+research/*/drafts/
+research/*/notes/
+research/*/sources/
