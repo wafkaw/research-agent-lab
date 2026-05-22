@@ -16,8 +16,19 @@ fi
 RESEARCH_DIR="$PROJECT_DIR/research/$SLUG"
 
 # Delegate directory creation and state.json to manage-state.py
-# (manage-state.py uses relative paths, so run from project directory)
-(cd "$PROJECT_DIR" && python tools/manage-state.py init "$SLUG" "$TOPIC")
+# Resolve python command (Windows compatibility: try python3, py, python)
+PYTHON=""
+for cmd in python3 py python; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+        PYTHON="$cmd"
+        break
+    fi
+done
+if [ -z "$PYTHON" ]; then
+    echo "Python not found. Please install Python and add it to PATH."
+    exit 1
+fi
+(cd "$PROJECT_DIR" && "$PYTHON" tools/manage-state.py init "$SLUG" "$TOPIC")
 
 # Create plan.md template
 cat > "$RESEARCH_DIR/plan.md" << PLAN

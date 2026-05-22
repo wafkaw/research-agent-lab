@@ -162,6 +162,11 @@
         "note": "CNKI无公开API。替代方案: 通过机构VPN + dokobot读取；或使用OpenAlex的中文文献子集作为代理"
       },
       "fallback": "openalex",
+      "tool_config": {
+        "rate_limit_delay_ms": 1000,
+        "max_retries": 3,
+        "timeout_s": 30
+      },
       "best_for": ["中文文献", "硕博论文", "国内学术动态"],
       "limitations": ["无公开API", "付费墙", "英文关键词搜索效果差", "引用数据格式不标准"]
     },
@@ -183,6 +188,11 @@
         "note": "同CNKI，无公开API。通过机构访问 + dokobot 作为读取工具"
       },
       "fallback": "openalex",
+      "tool_config": {
+        "rate_limit_delay_ms": 1000,
+        "max_retries": 3,
+        "timeout_s": 30
+      },
       "best_for": ["中文工程/技术文献", "标准/专利"],
       "limitations": ["无公开API", "付费墙", "人文社科覆盖不如知网"]
     },

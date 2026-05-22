@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 search.py - 统一学术搜索客户端
 
@@ -43,7 +43,6 @@ def load_source_config(source_id):
 
 
 def http_get(url, timeout=30, max_retries=3, rate_limit_delay_ms=6000):
-    """带重试和速率限制的 HTTP GET。处理 SSL、429、通用网络错误。"""
     last_error = None
     context = None
     for attempt in range(max_retries):
@@ -60,7 +59,10 @@ def http_get(url, timeout=30, max_retries=3, rate_limit_delay_ms=6000):
             last_error = e
             if e.code == 429:
                 retry_after = e.headers.get("Retry-After", "")
-                wait = int(retry_after) if retry_after.isdigit() else min(2 ** (attempt + 2), 60)
+                if retry_after is not None and retry_after.isdigit():
+                    wait = int(retry_after)
+                else:
+                    wait = min(2 ** (attempt + 1), 60) + random.uniform(0, 1)
                 time.sleep(wait)
                 continue
             if e.code >= 500:
@@ -88,7 +90,6 @@ def http_get(url, timeout=30, max_retries=3, rate_limit_delay_ms=6000):
 
 
 def get_tool_config(source_config):
-    """从 source config 提取 tool_config，补上默认值"""
     tc = source_config.get("tool_config", {})
     return {
         "rate_limit_delay_ms": tc.get("rate_limit_delay_ms", 6000),
@@ -97,7 +98,7 @@ def get_tool_config(source_config):
     }
 
 
-# ─── Semantic Scholar ────────────────────────────────────────────
+# --- Semantic Scholar ---
 
 def search_semantic_scholar(config, query, limit=10, year_from=None, lang=None):
     tc = get_tool_config(config)
@@ -118,7 +119,7 @@ def search_semantic_scholar(config, query, limit=10, year_from=None, lang=None):
             "abstract": paper.get("abstract", ""),
             "citation_count": paper.get("citationCount"),
             "source_type": normalize_source_type(paper.get("publicationTypes", [])),
-            "venue": paper.get("venue", {}).get("name", "") if isinstance(paper.get("venue"), dict) else (paper.get("venue") or ""),
+            "venue": safe_parse_venue(paper),
             "external_ids": paper.get("externalIds", {}),
             "source": "semantic-scholar",
             "url": paper.get("url", ""),
@@ -146,7 +147,7 @@ def cite_semantic_scholar(config, paper_id, direction):
             "abstract": citing.get("abstract", ""),
             "citation_count": citing.get("citationCount"),
             "source_type": normalize_source_type(citing.get("publicationTypes", [])),
-            "venue": citing.get("venue", {}).get("name", "") if citing.get("venue") else "",
+            "venue": safe_parse_venue(citing),
             "external_ids": citing.get("externalIds", {}),
             "source": "semantic-scholar",
             "url": citing.get("url", ""),
@@ -175,7 +176,7 @@ def lookup_semantic_scholar(config, paper_id):
     }]
 
 
-# ─── OpenAlex ────────────────────────────────────────────────────
+# --- OpenAlex ---
 
 OA_TYPE_MAP = {
     "journal-article": "journal-article",
@@ -297,7 +298,7 @@ def lookup_openalex(config, paper_id):
     return [openalex_work_to_entry(work)]
 
 
-# ─── arXiv ───────────────────────────────────────────────────────
+# --- arXiv ---
 
 ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 
@@ -354,7 +355,7 @@ def parse_arxiv_xml(xml_str):
     return results
 
 
-# ─── CrossRef ────────────────────────────────────────────────────
+# --- CrossRef ---
 
 CROSSREF_TYPE_MAP = {
     "journal-article": "journal-article",
@@ -436,7 +437,292 @@ def lookup_crossref(config, paper_id):
     }]
 
 
-# ─── Helpers ─────────────────────────────────────────────────────
+# --- PubMed ---
+
+def search_pubmed(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    params = {"db": "pubmed", "term": query, "retmax": str(limit), "retmode": "json", "sort": "relevance"}
+    if year_from:
+        params["mindate"] = str(year_from)
+        params["datetype"] = "pdat"
+    url = f"{config['api']['base']}/esearch.fcgi?{urllib.parse.urlencode(params)}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    id_list = data.get("esearchresult", {}).get("idlist", [])
+    if not id_list:
+        return []
+    return _fetch_pubmed_summaries(id_list, config)
+
+
+def _fetch_pubmed_summaries(pmids, config):
+    tc = get_tool_config(config)
+    url = f"{config['api']['base']}/esummary.fcgi?db=pubmed&id={','.join(pmids)}&retmode=json"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for pmid in pmids:
+        doc = data.get("result", {}).get(pmid)
+        if not isinstance(doc, dict):
+            continue
+        authors = []
+        for a in doc.get("authors", []):
+            authors.append({"name": a.get("name", ""), "affiliation": a.get("affiliation", "")})
+        pubdate = doc.get("pubdate", "")
+        year = None
+        if pubdate and pubdate.split()[0].isdigit():
+            year = int(pubdate.split()[0])
+        doi_val = ""
+        eloc = doc.get("elocationid", "")
+        if eloc and eloc.startswith("doi:"):
+            doi_val = eloc.replace("doi:", "").strip()
+        pub_types = []
+        for pt in doc.get("pubtype", []):
+            if isinstance(pt, str):
+                pub_types.append(pt)
+        results.append({
+            "id": f"pubmed:{pmid}",
+            "title": doc.get("title", ""),
+            "authors": authors,
+            "year": year,
+            "abstract": "",
+            "citation_count": None,
+            "source_type": normalize_source_type(pub_types),
+            "venue": doc.get("source", ""),
+            "external_ids": {"doi": doi_val, "pmid": pmid},
+            "source": "pubmed",
+            "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+        })
+    return results
+
+
+def cite_pubmed(config, paper_id, direction):
+    tc = get_tool_config(config)
+    url = f"{config['api']['base']}/elink.fcgi?dbfrom=pubmed&id={paper_id}&cmd=neighbor_score&retmode=json"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    pmids = []
+    for ls in data.get("linksets", []):
+        for lid in ls.get("linksetdbs", []):
+            pmids.extend(lid.get("links", []))
+    if not pmids:
+        return []
+    return _fetch_pubmed_summaries(pmids[:50], config)
+
+
+def lookup_pubmed(config, paper_id):
+    tc = get_tool_config(config)
+    pmid = paper_id
+    if paper_id.startswith("10.") or "doi.org" in paper_id:
+        doi = paper_id.replace("https://doi.org/", "").strip()
+        url = f"{config['api']['base']}/esearch.fcgi?db=pubmed&term={urllib.parse.quote(doi)}[doi]&retmode=json"
+        data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+        id_list = data.get("esearchresult", {}).get("idlist", [])
+        if not id_list:
+            return []
+        pmid = id_list[0]
+    return _fetch_pubmed_summaries([pmid], config)
+
+
+# --- Google Books ---
+
+def search_google_books(config, query, limit=10, year_from=None, lang=None):
+    tc = get_tool_config(config)
+    params = {"q": query, "maxResults": str(limit)}
+    if lang:
+        params["langRestrict"] = lang
+    url = f"{config['api']['base']}/volumes?{urllib.parse.urlencode(params)}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    results = []
+    for item in data.get("items", []):
+        vi = item.get("volumeInfo", {})
+        authors = [{"name": a, "affiliation": None} for a in vi.get("authors", [])]
+        pub_date = vi.get("publishedDate", "")
+        year = int(pub_date[:4]) if pub_date and pub_date[:4].isdigit() else None
+        isbn_list = [iid.get("identifier", "") for iid in vi.get("industryIdentifiers", [])]
+        results.append({
+            "id": f"google-books:{item.get('id', '')}",
+            "title": vi.get("title", ""),
+            "authors": authors,
+            "year": year,
+            "abstract": vi.get("description", ""),
+            "citation_count": None,
+            "source_type": "book",
+            "venue": vi.get("publisher", ""),
+            "external_ids": {"isbn": isbn_list},
+            "source": "google-books",
+            "url": vi.get("infoLink", ""),
+        })
+    return results
+
+
+def cite_google_books(config, volume_id, direction):
+    return lookup_google_books(config, volume_id)
+
+
+def lookup_google_books(config, volume_id):
+    tc = get_tool_config(config)
+    url = f"{config['api']['base']}/volumes/{urllib.parse.quote(volume_id, safe='')}"
+    data = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    vi = data.get("volumeInfo", {})
+    if not vi:
+        return []
+    authors = [{"name": a, "affiliation": None} for a in vi.get("authors", [])]
+    pub_date = vi.get("publishedDate", "")
+    year = int(pub_date[:4]) if pub_date and pub_date[:4].isdigit() else None
+    isbn_list = [iid.get("identifier", "") for iid in vi.get("industryIdentifiers", [])]
+    return [{
+        "id": f"google-books:{data.get('id', '')}",
+        "title": vi.get("title", ""),
+        "authors": authors,
+        "year": year,
+        "abstract": vi.get("description", ""),
+        "citation_count": None,
+        "source_type": "book",
+        "venue": vi.get("publisher", ""),
+        "external_ids": {"isbn": isbn_list},
+        "source": "google-books",
+        "url": vi.get("infoLink", ""),
+    }]
+
+
+# --- CNKI ---
+
+def _get_openalex_config():
+    sources = load_sources()
+    for s in sources["sources"]:
+        if s["id"] == "openalex":
+            return s
+    return None
+
+
+def _try_dokobot_search(query, site, limit=5):
+    dokobot_cmd = os.environ.get("DOKOBOT_CMD")
+    if not dokobot_cmd:
+        return []
+    try:
+        result = subprocess.run(
+            [dokobot_cmd, "search", site, query, "--limit", str(limit)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode != 0:
+            return []
+        data = json.loads(result.stdout)
+        if isinstance(data, list):
+            return data
+    except (json.JSONDecodeError, subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        pass
+    return []
+
+
+def _dedup_by_title(results):
+    seen = set()
+    unique = []
+    for r in results:
+        t = r.get("title", "").strip().lower()
+        if t and t not in seen:
+            seen.add(t)
+            unique.append(r)
+    return unique
+
+
+def _works_lookup_by_doi(config, doi):
+    tc = get_tool_config(config)
+    clean_doi = doi.replace("https://doi.org/", "").strip()
+    url = f"{config['api']['base']}/works/doi:{urllib.parse.quote(clean_doi, safe='')}"
+    work = json.loads(http_get(url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
+    return [openalex_work_to_entry(work)]
+
+
+def search_cnki(config, query, limit=10, year_from=None, lang=None):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    results = search_openalex(oa_config, query, limit=limit, year_from=year_from, lang="zh")
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "cnki:")
+        r["source"] = "cnki"
+        r["source_note"] = "via OpenAlex (CNKI 无公开 API)"
+    dokobot_results = _try_dokobot_search(query, "cnki.net", limit=max(3, limit // 3))
+    for dr in dokobot_results:
+        dr["source"] = "cnki"
+        dr["source_note"] = "via dokobot (CNKI 网页抓取)"
+    if dokobot_results:
+        results = _dedup_by_title(results + dokobot_results)
+    return results
+
+
+def cite_cnki(config, paper_id, direction):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    results = cite_openalex(oa_config, paper_id, direction)
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "cnki:")
+        r["source"] = "cnki"
+        r["source_note"] = "via OpenAlex"
+    return results
+
+
+def lookup_cnki(config, paper_id):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    if paper_id.startswith("10.") or "doi.org" in paper_id:
+        results = _works_lookup_by_doi(oa_config, paper_id)
+    else:
+        results = lookup_openalex(oa_config, paper_id)
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "cnki:")
+        r["source"] = "cnki"
+        r["source_note"] = "via OpenAlex"
+    return results
+
+
+# --- 万方 ---
+
+def search_wanfang(config, query, limit=10, year_from=None, lang=None):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    results = search_openalex(oa_config, query, limit=limit, year_from=year_from, lang="zh")
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "wanfang:")
+        r["source"] = "wanfang"
+        r["source_note"] = "via OpenAlex (万方 无公开 API)"
+    dokobot_results = _try_dokobot_search(query, "wanfangdata.com.cn", limit=max(3, limit // 3))
+    for dr in dokobot_results:
+        dr["source"] = "wanfang"
+        dr["source_note"] = "via dokobot (万方 网页抓取)"
+    if dokobot_results:
+        results = _dedup_by_title(results + dokobot_results)
+    return results
+
+
+def cite_wanfang(config, paper_id, direction):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    results = cite_openalex(oa_config, paper_id, direction)
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "wanfang:")
+        r["source"] = "wanfang"
+        r["source_note"] = "via OpenAlex"
+    return results
+
+
+def lookup_wanfang(config, paper_id):
+    oa_config = _get_openalex_config()
+    if not oa_config:
+        return []
+    if paper_id.startswith("10.") or "doi.org" in paper_id:
+        results = _works_lookup_by_doi(oa_config, paper_id)
+    else:
+        results = lookup_openalex(oa_config, paper_id)
+    for r in results:
+        r["id"] = r["id"].replace("openalex:", "wanfang:")
+        r["source"] = "wanfang"
+        r["source_note"] = "via OpenAlex"
+    return results
+
+
+# --- Helpers ---
 
 def safe_get(d, key, default=""):
     v = d.get(key) if isinstance(d, dict) else None
@@ -469,6 +755,13 @@ def normalize_source_type(pub_types):
     return pub_types[0]
 
 
+def safe_parse_venue(paper):
+    venue = paper.get("venue")
+    if isinstance(venue, dict):
+        return venue.get("name", "") or ""
+    return venue or ""
+
+
 def sort_by_citation(results):
     return sorted(results, key=lambda r: (r["citation_count"] is None, -(r["citation_count"] or 0)))
 
@@ -479,7 +772,7 @@ def apply_year_filter(results, year_from):
     return [r for r in results if r["year"] is not None and r["year"] >= year_from]
 
 
-# ─── CLI ─────────────────────────────────────────────────────────
+# --- CLI ---
 
 def main():
     parser = argparse.ArgumentParser(description="统一学术搜索客户端")
@@ -487,7 +780,7 @@ def main():
 
     # search
     sp = subparsers.add_parser("search", help="搜索文献")
-    sp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, arxiv, crossref)")
+    sp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, arxiv, crossref, pubmed, google-books, cnki, wanfang)")
     sp.add_argument("query", help="搜索查询")
     sp.add_argument("--limit", type=int, default=10, help="返回数量 (默认 10)")
     sp.add_argument("--year-from", type=int, default=None, help="起始年份过滤")
@@ -495,9 +788,9 @@ def main():
 
     # cite
     cp = subparsers.add_parser("cite", help="引用追踪")
-    cp.add_argument("source", help="数据源 ID (semantic-scholar, openalex)")
+    cp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, pubmed, google-books, cnki, wanfang)")
     cp.add_argument("paper_id", help="论文 ID")
-    cp.add_argument("--direction", required=True, choices=["forward", "backward"], help="前向引用 / 后向引用")
+    cp.add_argument("--direction", required=True, choices=["forward", "backward"])
 
     # lookup
     lp = subparsers.add_parser("lookup", help="按 ID 查单篇论文详情")
@@ -516,8 +809,8 @@ def main():
             results = results[:args.limit]
 
     elif args.command == "cite":
-        if args.source not in ("semantic-scholar", "openalex"):
-            print(json.dumps({"error": f"cite 仅支持 semantic-scholar 和 openalex，不支持 {args.source}"}))
+        if args.source not in ("semantic-scholar", "openalex", "pubmed", "google-books", "cnki", "wanfang"):
+            print(json.dumps({"error": f"cite 仅支持 semantic-scholar, openalex, pubmed, google-books, cnki, wanfang，不支持 {args.source}"}))
             sys.exit(1)
         results = CITE_FUNCS[args.source](config, args.paper_id, args.direction)
         results = sort_by_citation(results)
@@ -533,11 +826,19 @@ SEARCH_FUNCS = {
     "openalex": search_openalex,
     "arxiv": search_arxiv,
     "crossref": search_crossref,
+    "pubmed": search_pubmed,
+    "google-books": search_google_books,
+    "cnki": search_cnki,
+    "wanfang": search_wanfang,
 }
 
 CITE_FUNCS = {
     "semantic-scholar": cite_semantic_scholar,
     "openalex": cite_openalex,
+    "pubmed": cite_pubmed,
+    "google-books": cite_google_books,
+    "cnki": cite_cnki,
+    "wanfang": cite_wanfang,
 }
 
 LOOKUP_FUNCS = {
@@ -545,6 +846,10 @@ LOOKUP_FUNCS = {
     "openalex": lookup_openalex,
     "arxiv": lookup_arxiv,
     "crossref": lookup_crossref,
+    "pubmed": lookup_pubmed,
+    "google-books": lookup_google_books,
+    "cnki": lookup_cnki,
+    "wanfang": lookup_wanfang,
 }
 
 if __name__ == "__main__":
