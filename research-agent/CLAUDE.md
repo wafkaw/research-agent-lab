@@ -12,7 +12,7 @@ User Request → AGENT.md (orchestrator) → phases/ (stage instructions) → pr
 - **phases/** — Stage-specific instructions (01–08), each defining goals, steps, quality gates, and outputs.
 - **prompts/** — Five role prompts: researcher-system, search-strategist, critical-reader, synthesizer, academic-writer.
 - **tools/***.py** — Python utilities for search, state management, and Obsidian vault integration.
-- **sources.json** — Data source registry with tiered routing rules (Tier 1 academic APIs → Tier 2 specialized sources → Tier 3 general search).
+- **sources.json** — Data source registry with tiered routing rules (Tier 1 academic APIs → Tier 2 specialized sources → Tier 3 deep/general search).
 
 ## Key Files
 
@@ -42,6 +42,10 @@ python tools/search.py search semantic-scholar "deep learning" --limit 10 --year
 python tools/search.py cite openalex W123456789 --direction forward
 python tools/search.py lookup crossref 10.1234/example
 
+# Deep web search and extraction
+python tools/search.py search anysearch "agent memory GitHub benchmark" --limit 10 --content-types web,doc,academic,code
+python tools/search.py extract anysearch "https://arxiv.org/html/2404.13501"
+
 # Check research status
 python tools/manage-state.py status topic-slug
 
@@ -59,7 +63,7 @@ python tools/manage-state.py log topic-slug "Completed initial literature search
 
 **Tier 1** — Structured academic APIs: Semantic Scholar, OpenAlex, arXiv, CrossRef, PubMed
 **Tier 2** — Specialized sources: CNKI (Chinese), Wanfang (Chinese/technical), Google Books
-**Tier 3** — General purpose: dokobot (browser-driven), WebSearch/WebFetch (built-in)
+**Tier 3** — Deep/general search: AnySearch first, then dokobot (browser-driven), WebSearch/WebFetch (built-in)
 
 Routing is configured by purpose (e.g., "find-foundational-papers" → semantic-scholar, openalex) and by source type (e.g., "book" → openalex, google-books). See `sources.json` for the full routing table.
 

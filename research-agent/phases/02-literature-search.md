@@ -17,6 +17,7 @@
 2. 按 `sources.json` routing_rules 选择对应来源
 3. Tier 1 API 优先 → Tier 2 补充 → Tier 3 兜底
 4. 确保每个子问题跨越 ≥2 个数据源
+5. 每个子问题至少执行一次 AnySearch 深度补充搜索；AnySearch 结果必须经过人工/agent 筛选，关键论文尽量回到 Tier 1 校验元数据
 
 **⚠️ 奠基文献搜索（强制 — 2026-05 从遗漏 "Attention Is All You Need" 中吸取的教训）：**
 
@@ -34,12 +35,13 @@
 **查询准备（编排器设计，告知 search-agent）：**
 - 奠基文献搜索（不加年份过滤）→ Semantic Scholar / OpenAlex
 - 学术术语英文搜索 → Semantic Scholar / OpenAlex
-- 学术术语中文搜索 → OpenAlex (language:zh) / CNKI via dokobot
+- 学术术语中文搜索 → OpenAlex (language:zh) / CNKI via AnySearch/dokobot
 - 学者/机构定向搜索 → Semantic Scholar (author:) / CrossRef
 - 引用追踪搜索 → Semantic Scholar (citations/references)
 - 前沿预印本 → arXiv
 - 生物医学 → PubMed
 - 书籍章节 → OpenAlex / Google Books
+- 深度补充搜索 → AnySearch (web/doc/academic/code)
 
 **来源类型多样性目标：**
 - 学术论文（期刊、会议）: ~50% → Tier 1 APIs
@@ -82,11 +84,13 @@ python tools/search.py cite openalex <paper_id> --direction backward
 
 # Tier 2 — 专用源（补充盲区）
 WebFetch "https://www.googleapis.com/books/v1/volumes?q=..."
-dokobot search "关键词 site:cnki.net"
+python tools/search.py search anysearch "关键词 site:cnki.net" --limit 10 --content-types web,doc,academic
 
 # Tier 3 — 通用搜索（兜底 + 交叉验证）
-WebSearch → 快速补充搜索、灰色文献
-dokobot read → 获取全文、验证关键文献
+python tools/search.py search anysearch "specific paper/system/project query" --limit 10 --content-types web,doc,academic,code
+python tools/search.py search anysearch "recent topic query" --limit 10 --freshness year
+python tools/search.py extract anysearch "https://example.com/paper-or-report"
+WebSearch/dokobot → AnySearch 不足时的备用读取路径
 ```
 
 每个代理独立执行：查询改写、搜索执行、相关性筛选、结果写入。
@@ -187,6 +191,7 @@ python tools/manage-state.py log <slug> "Phase 2: 文献检索完成，收集 N 
 | CrossRef | DOI注册、同行评审标识、撤稿状态 |
 | Google Books | 出版社、版本 |
 | CNKI/万方 | 核心期刊标识、被引/下载量 |
+| AnySearch | URL、摘要片段、全文可提取性、代码/网页/报告覆盖 — 需人工判断 |
 | dokobot/WebSearch | 无 — 需人工判断 |
 
 ## 质量标准

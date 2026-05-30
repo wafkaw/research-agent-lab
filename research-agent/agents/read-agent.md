@@ -22,7 +22,13 @@ Read `prompts/critical-reader.md` for the full reading protocol and note templat
 ### 2. Fetch full text
 Try the following in order:
 
-**Primary: dokobot read**
+**Primary: AnySearch extract**
+```bash
+python tools/search.py extract anysearch "<url>"
+```
+Use the returned `content_markdown` as the first full-text source when it contains enough article content.
+
+**Fallback 1: dokobot read**
 ```bash
 dokobot read "<url>" --screens 5
 ```
@@ -31,19 +37,20 @@ If content is longer than one screen, continue with:
 dokobot read "<url>" --session-id <SESSION_ID> --screens 5
 ```
 
-**Fallback 1: WebFetch**
+**Fallback 2: WebFetch**
 If dokobot fails (paywall, dead link), try direct fetch:
 ```
 WebFetch "<url>"
 ```
 
-**Fallback 2: WebSearch for alternative source**
-If both fail, search for the paper elsewhere:
+**Fallback 3: AnySearch / WebSearch for alternative source**
+If direct retrieval fails, search for the paper elsewhere:
 ```
+python tools/search.py search anysearch "<paper title> PDF" --limit 5 --content-types web,doc,academic
 WebSearch "<paper title> PDF"
 ```
 
-**Fallback 3: Partial note from metadata**
+**Fallback 4: Partial note from metadata**
 If all retrieval methods fail, produce a note from the abstract and metadata captured in Phase 2. Clearly mark it as "PARTIAL — full text unavailable."
 
 ### 3. Apply two-pass reading protocol

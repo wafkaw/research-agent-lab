@@ -81,6 +81,28 @@ class SearchToolTests(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertIn("不支持数据源", payload["error"])
 
+    def test_anysearch_markdown_results_are_normalized(self):
+        markdown = """## Search Results (2 results, 1000ms)
+
+### 1. pengcuo/FlashMLA-ETAP - GitHub
+- **URL**: https://github.com/pengcuo/FlashMLA-ETAP
+- Repository: pengcuo/FlashMLA-ETAP - Stars: 17 - Created: 2025-05-11T14:27:20Z
+
+### 2. FlashMLA-ETAP: Efficient Transpose Attention Pipeline
+- **URL**: https://arxiv.org/abs/2506.01969
+- This paper introduces FlashMLA-ETAP, a novel framework.
+"""
+
+        results = self.search.parse_anysearch_results(markdown, query="FlashMLA")
+
+        self.assertEqual(2, len(results))
+        self.assertEqual("anysearch", results[0]["source"])
+        self.assertEqual("code", results[0]["source_type"])
+        self.assertEqual(2025, results[0]["year"])
+        self.assertEqual("preprint", results[1]["source_type"])
+        self.assertEqual("arxiv.org", results[1]["venue"])
+        self.assertEqual(2025, results[1]["year"])
+
 
 class ManageStateTests(unittest.TestCase):
     def test_init_refuses_existing_project_without_force(self):

@@ -93,4 +93,5 @@ research-agent/
 
 ## 依赖
 
-- **dokobot**：Web 搜索和网页内容提取（需要 Chrome 浏览器 + dokobot 扩展）
+- **AnySearch**：Tier 3 深度搜索、网页/PDF/报告/GitHub 检索和全文提取（建议配置 `ANYSEARCH_API_KEY`）
+- **dokobot**：备用网页读取路径（需要 Chrome 浏览器 + dokobot 扩展）

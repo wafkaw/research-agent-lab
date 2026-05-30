@@ -29,6 +29,11 @@ python tools/search.py search <source> "<query>" --limit <N> --year-from <YYYY> 
 - Semantic Scholar / OpenAlex: use English academic terminology, exact phrases in quotes
 - OpenAlex (Chinese): use Chinese keywords + `--lang zh`
 - arXiv: use field tags like `cat:cs.AI` + keywords
+- AnySearch: use for Tier 3 deep search, GitHub/code, technical reports, PDFs, Chinese web supplements, and cross-checking. Prefer specific paper/system/project names over broad "seminal/foundational" queries:
+  ```bash
+  python tools/search.py search anysearch "<specific query>" --limit 10 --content-types web,doc,academic,code
+  python tools/search.py search anysearch "<recent topic>" --limit 10 --freshness year
+  ```
 - Execute searches within this agent sequentially to respect rate limits
 
 ### 4. Optional: citation tracing
@@ -91,6 +96,7 @@ Before reporting completion, verify:
 - [ ] Every assigned source was queried (no source skipped)
 - [ ] At least 3 results with relevance_score = "high"
 - [ ] If the sub-question needs Chinese coverage, Chinese-language results are present
+- [ ] If AnySearch supplied a key source, canonical metadata is cross-checked with a Tier 1 source when possible
 - [ ] Any source that failed (timeout, no results) is recorded in the output with an "error" field
 - [ ] Output file exists and is valid JSON
 - [ ] Included sources have quality scores in `source-scores.json`

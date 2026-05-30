@@ -6,14 +6,18 @@ Usage:
   python tools/search.py search <source> "<query>" [--limit N] [--year-from YYYY] [--lang en|zh]
   python tools/search.py cite <source> <paper_id> --direction forward|backward
   python tools/search.py lookup <source> <paper_id>
+  python tools/search.py extract anysearch "<url>"
 
 归一化输出: JSON array of SourceEntry, 按 citation_count 降序 (null 排末尾)
 """
 
 import argparse
+import hashlib
 import json
 import os
 import random
+import re
+import shlex
 import ssl
 import subprocess
 import sys
@@ -26,6 +30,10 @@ import xml.etree.ElementTree as ET
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 SOURCES_PATH = os.path.join(PROJECT_DIR, "sources.json")
+ANYSEARCH_SKILL_DIR = os.environ.get(
+    "ANYSEARCH_SKILL_DIR",
+    os.path.join(os.path.expanduser("~"), ".agents", "skills", "anysearch-skill"),
+)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -727,6 +735,146 @@ def lookup_wanfang(config, paper_id):
     return results
 
 
+# --- AnySearch ---
+
+def _read_anysearch_command():
+    runtime_path = os.path.join(ANYSEARCH_SKILL_DIR, "runtime.conf")
+    if os.path.exists(runtime_path):
+        with open(runtime_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("Command:"):
+                    command = line.split(":", 1)[1].strip()
+                    if command:
+                        return shlex.split(command)
+    node_script = os.path.join(ANYSEARCH_SKILL_DIR, "scripts", "anysearch_cli.js")
+    return ["node", node_script]
+
+
+def _run_anysearch(args, timeout=90):
+    cmd = _read_anysearch_command() + args
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as e:
+        print(json.dumps({"error": f"AnySearch 调用失败: {e}"}, ensure_ascii=False))
+        sys.exit(1)
+    if result.returncode != 0:
+        message = (result.stderr or result.stdout or "").strip()
+        print(json.dumps({"error": f"AnySearch 返回错误: {message}"}, ensure_ascii=False))
+        sys.exit(result.returncode)
+    return result.stdout
+
+
+def _url_domain(url):
+    try:
+        return urllib.parse.urlparse(url).netloc
+    except ValueError:
+        return ""
+
+
+def _infer_anysearch_source_type(url, text):
+    domain = _url_domain(url).lower()
+    lower_text = text.lower()
+    if "github.com" in domain:
+        return "code"
+    if "arxiv.org" in domain or "doi.org" in domain or "aclanthology.org" in domain:
+        return "preprint" if "arxiv.org" in domain else "paper-or-report"
+    if url.lower().endswith(".pdf") or "/pdf" in url.lower():
+        return "paper-or-report"
+    if "reddit.com" in domain or "zhihu.com" in domain:
+        return "discussion"
+    if "survey" in lower_text or "journal" in lower_text or "proceedings" in lower_text:
+        return "paper-or-report"
+    return "web-page"
+
+
+def _extract_anysearch_year(text):
+    date_match = re.search(r"\bdate:\s*.*?\b((?:19|20)\d{2})\b", text, flags=re.IGNORECASE)
+    if date_match:
+        return int(date_match.group(1))
+    match = re.search(r"\b((?:19|20)\d{2})\b", text)
+    return int(match.group(1)) if match else None
+
+
+def _extract_anysearch_year_from_url(url):
+    match = re.search(r"arxiv\.org/(?:abs|html|pdf)/(\d{2})(\d{2})\.", url)
+    if match:
+        yy = int(match.group(1))
+        return 2000 + yy if yy < 90 else 1900 + yy
+    return None
+
+
+def parse_anysearch_results(markdown, query=""):
+    entries = []
+    blocks = re.split(r"(?m)^###\s+\d+\.\s+", markdown)
+    for block in blocks[1:]:
+        lines = [line.rstrip() for line in block.strip().splitlines()]
+        if not lines:
+            continue
+        title = lines[0].strip()
+        url = ""
+        body_lines = []
+        for line in lines[1:]:
+            url_match = re.match(r"-\s+\*\*URL\*\*:\s*(\S+)", line)
+            if url_match:
+                url = url_match.group(1).strip()
+                continue
+            if line.strip():
+                body_lines.append(re.sub(r"^-\s+", "", line.strip()))
+        text = "\n".join(body_lines).strip()
+        stable = url or f"{query}:{title}"
+        digest = hashlib.sha1(stable.encode("utf-8", errors="ignore")).hexdigest()[:12]
+        year = _extract_anysearch_year("\n".join([title, text]))
+        if year is None:
+            year = _extract_anysearch_year_from_url(url)
+        entries.append({
+            "id": f"anysearch:{digest}",
+            "title": title,
+            "authors": [],
+            "year": year,
+            "abstract": text,
+            "citation_count": None,
+            "source_type": _infer_anysearch_source_type(url, "\n".join([title, text])),
+            "venue": _url_domain(url),
+            "external_ids": {},
+            "source": "anysearch",
+            "url": url,
+            "source_note": "via AnySearch deep web search; verify with Tier 1 metadata before treating as canonical",
+        })
+    return entries
+
+
+def search_anysearch(config, query, limit=10, year_from=None, lang=None, content_types=None, freshness=None, domain=None, sub_domain=None):
+    args = ["search", query, "--max_results", str(limit)]
+    if content_types:
+        args.extend(["--content_types", content_types])
+    if freshness:
+        args.extend(["--freshness", freshness])
+    if domain:
+        args.extend(["--domain", domain])
+    if sub_domain:
+        args.extend(["--sub_domain", sub_domain])
+    elif domain == "academic":
+        args.extend(["--sub_domain", "academic.search"])
+    markdown = _run_anysearch(args, timeout=get_tool_config(config)["timeout"])
+    return parse_anysearch_results(markdown, query=query)
+
+
+def extract_anysearch(config, url):
+    markdown = _run_anysearch(["extract", url], timeout=get_tool_config(config)["timeout"])
+    return {
+        "source": "anysearch",
+        "url": url,
+        "content_type": "markdown",
+        "content_markdown": markdown,
+    }
+
+
 # --- Helpers ---
 
 def safe_get(d, key, default=""):
@@ -802,11 +950,15 @@ def main():
 
     # search
     sp = subparsers.add_parser("search", help="搜索文献")
-    sp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, arxiv, crossref, pubmed, google-books, cnki, wanfang)")
+    sp.add_argument("source", help="数据源 ID (semantic-scholar, openalex, arxiv, crossref, pubmed, google-books, cnki, wanfang, anysearch)")
     sp.add_argument("query", help="搜索查询")
     sp.add_argument("--limit", type=int, default=10, help="返回数量 (默认 10)")
     sp.add_argument("--year-from", type=int, default=None, help="起始年份过滤")
     sp.add_argument("--lang", default=None, help="语言过滤 (en, zh)")
+    sp.add_argument("--content-types", default=None, help="AnySearch 内容类型过滤，如 web,doc,academic,code")
+    sp.add_argument("--freshness", choices=["day", "week", "month", "year"], default=None, help="AnySearch 时间新鲜度过滤")
+    sp.add_argument("--anysearch-domain", default=None, help="AnySearch 垂直领域，如 academic/code/legal")
+    sp.add_argument("--anysearch-sub-domain", default=None, help="AnySearch 子领域，如 academic.search")
 
     # cite
     cp = subparsers.add_parser("cite", help="引用追踪")
@@ -819,6 +971,11 @@ def main():
     lp.add_argument("source", help="数据源 ID")
     lp.add_argument("paper_id", help="论文 ID (Semantic Scholar ID / OpenAlex ID / arXiv ID / DOI)")
 
+    # extract
+    ep = subparsers.add_parser("extract", help="提取网页全文")
+    ep.add_argument("source", help="数据源 ID (anysearch)")
+    ep.add_argument("url", help="网页 URL")
+
     args = parser.parse_args()
 
     config = load_source_config(args.source)
@@ -830,8 +987,21 @@ def main():
                 "available": sorted(SEARCH_FUNCS.keys()),
             }, ensure_ascii=False))
             sys.exit(1)
-        results = SEARCH_FUNCS[args.source](config, args.query, limit=args.limit, year_from=args.year_from, lang=args.lang)
-        results = apply_year_filter(results, args.year_from)
+        if args.source == "anysearch":
+            results = SEARCH_FUNCS[args.source](
+                config,
+                args.query,
+                limit=args.limit,
+                year_from=args.year_from,
+                lang=args.lang,
+                content_types=args.content_types,
+                freshness=args.freshness,
+                domain=args.anysearch_domain,
+                sub_domain=args.anysearch_sub_domain,
+            )
+        else:
+            results = SEARCH_FUNCS[args.source](config, args.query, limit=args.limit, year_from=args.year_from, lang=args.lang)
+            results = apply_year_filter(results, args.year_from)
         results = sort_by_citation(results)
         if args.limit:
             results = results[:args.limit]
@@ -852,6 +1022,12 @@ def main():
             sys.exit(1)
         results = LOOKUP_FUNCS[args.source](config, args.paper_id)
 
+    elif args.command == "extract":
+        if args.source != "anysearch":
+            print(json.dumps({"error": f"extract 目前仅支持 anysearch，不支持 {args.source}"}, ensure_ascii=False))
+            sys.exit(1)
+        results = extract_anysearch(config, args.url)
+
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 
@@ -864,6 +1040,7 @@ SEARCH_FUNCS = {
     "google-books": search_google_books,
     "cnki": search_cnki,
     "wanfang": search_wanfang,
+    "anysearch": search_anysearch,
 }
 
 CITE_FUNCS = {

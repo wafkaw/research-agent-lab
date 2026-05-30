@@ -11,11 +11,11 @@
 - 不要急于缩小，先理解用户的真实关切
 
 ### 1.2 概念解析
-使用 `dokobot search` 搜索该概念的基本定义和学术背景：
+使用 AnySearch 搜索该概念的基本定义和学术背景：
 ```bash
-dokobot search "概念名 definition academic"
-dokobot search "概念名 定义 学术"
-dokobot search "概念名 research trends"
+python tools/search.py search anysearch "概念名 definition academic" --limit 5 --content-types web,doc,academic
+python tools/search.py search anysearch "概念名 定义 学术" --limit 5 --content-types web,doc,academic
+python tools/search.py search anysearch "概念名 research trends" --limit 5 --content-types web,news,academic
 ```
 
 ### 1.3 范围界定

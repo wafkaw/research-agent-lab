@@ -117,7 +117,7 @@ cd research-agent && python -X utf8 tools/manage-state.py advance SLUG
 | 失败类型 | 策略 |
 |---------|------|
 | 代理崩溃/超时 | 最多重试 2 次，然后使用回退策略，最后标记 incomplete 并继续 |
-| 论文无法获取全文 | 回退链：dokobot → WebFetch → WebSearch → partial note |
+| 论文无法获取全文 | 回退链：AnySearch extract → dokobot → WebFetch → AnySearch/WebSearch 替代来源 → partial note |
 | 搜索结果不足 | 派发补充搜索代理（不同查询词、Tier 2/3 来源） |
 | 跨代理重复论文 | 编排器在合并阶段按 DOI + 标题全局去重 |
 | 并发超限 | 显式分批，每批最多 5 个 |
@@ -164,6 +164,7 @@ cd research-agent && python -X utf8 tools/quality-gate.py check SLUG PHASE
 - **统一使用 `tools/search.py`** 搜索 Tier 1 数据源
 - **先查 `sources.json`**，确认每个子问题适合用哪些数据源
 - Tier 1 学术 API → Tier 2 专用源 → Tier 3 通用搜索
+- **Tier 3 深度搜索统一优先使用 AnySearch**：用于网页/PDF/报告/GitHub/中文网页补充和全文提取，但关键论文仍需 Tier 1 元数据交叉确认
 - 每个研究问题/子问题执行中英文双语搜索
 - 搜索时使用学术术语（不是日常用语）
 - 关键文献在 ≥2 个来源中交叉确认元数据
@@ -210,12 +211,15 @@ write-agent 在执行时遵循：
 python tools/search.py search <source> "<query>" --limit 10 --year-from 2020 [--lang zh]
 python tools/search.py cite <source> <paper_id> --direction forward|backward
 python tools/search.py lookup <source> <paper_id>
+python tools/search.py search anysearch "<query>" --limit 10 --content-types web,doc,academic,code
+python tools/search.py extract anysearch "https://example.com/article"
 
 # Obsidian Vault
 python tools/search.py search openalex "..." --limit 10 | python tools/obsidian.py save <slug>
 python tools/obsidian.py link <slug> <from_id> <to_id>
 
 # 网页阅读
+python tools/search.py extract anysearch "URL"
 dokobot read "URL" --screens 5
 dokobot read "URL" --session-id <ID> --screens 5
 ```

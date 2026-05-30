@@ -48,7 +48,10 @@ Agent(agents/read-agent.md, run_in_background=true):
 
 **3.3.1 获取全文**
 ```bash
-# 主方案：dokobot 浏览器读取
+# 主方案：AnySearch 提取 HTML/PDF 页面正文
+python tools/search.py extract anysearch "URL"
+
+# 备用方案：dokobot 浏览器读取
 dokobot read "URL" --screens 5
 
 # 内容较长时继续
@@ -56,10 +59,12 @@ dokobot read "URL" --session-id <SESSION_ID> --screens 5
 ```
 
 回退链（按顺序尝试）：
-1. `dokobot read` — 浏览器渲染，处理 SPA 和动态内容
-2. `WebFetch` — 直接 HTTP 获取
-3. `WebSearch "<title> PDF"` — 搜索替代来源
-4. 标记为 "PARTIAL — full text unavailable"，从 Phase 2 摘要生成笔记
+1. `python tools/search.py extract anysearch "URL"` — 提取公开网页正文，优先用于 arXiv HTML、报告页、机构页
+2. `dokobot read` — 浏览器渲染，处理 SPA 和动态内容
+3. `WebFetch` — 直接 HTTP 获取
+4. `python tools/search.py search anysearch "<title> PDF" --content-types web,doc,academic` — 搜索替代来源
+5. `WebSearch "<title> PDF"` — 最后兜底
+6. 标记为 "PARTIAL — full text unavailable"，从 Phase 2 摘要生成笔记
 
 **3.3.2 应用两遍阅读协议**
 

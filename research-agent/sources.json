@@ -220,6 +220,33 @@
       "limitations": ["全文预览受限", "API配额低", "学术专著覆盖不完整"]
     },
     {
+      "id": "anysearch",
+      "name": "AnySearch 深度搜索",
+      "tier": 3,
+      "type": "deep-search-tool",
+      "capabilities": ["search", "batch-search", "full-text-extract", "vertical-search", "web", "news", "code", "doc", "academic", "data"],
+      "coverage": {
+        "languages": ["all"],
+        "fields": ["all-disciplines"],
+        "source_types": ["any-public-webpage", "pdf", "technical-report", "github-repository", "institutional-page", "discussion", "news", "academic-page"],
+        "timespan": "无限制，可用 freshness 做近期过滤"
+      },
+      "quality_signals": ["result_ranking", "source_url", "snippet", "full_text_availability"],
+      "access": "ANYSEARCH_API_KEY optional; anonymous access has lower rate limits",
+      "api": {
+        "note": "通过已安装的 anysearch skill CLI 调用。优先读取 ~/.agents/skills/anysearch-skill/runtime.conf；也可用 ANYSEARCH_SKILL_DIR 覆盖 skill 目录。",
+        "search_command": "python tools/search.py search anysearch \"query\" --limit 10",
+        "extract_command": "python tools/search.py extract anysearch \"https://example.com/page\""
+      },
+      "tool_config": {
+        "rate_limit_delay_ms": 0,
+        "max_retries": 2,
+        "timeout_s": 90
+      },
+      "best_for": ["深度网页搜索", "GitHub/代码仓库", "技术报告/PDF", "机构页面", "中文网页补充", "全文提取", "Tier 1 结果交叉验证"],
+      "limitations": ["无稳定引用计数", "无规范 DOI/作者字段", "宽泛奠基文献查询排序不可靠", "不能替代 OpenAlex/Semantic Scholar/CrossRef 的规范元数据"]
+    },
+    {
       "id": "dokobot",
       "name": "dokobot (Chrome 驱动网页读取)",
       "tier": 3,
@@ -262,10 +289,12 @@
       "find-books": ["openalex", "google-books"],
       "trace-citations-forward": ["semantic-scholar", "openalex"],
       "trace-citations-backward": ["semantic-scholar", "openalex"],
-      "get-full-text": ["dokobot", "arxiv"],
+      "get-full-text": ["anysearch", "dokobot", "arxiv"],
       "verify-metadata": ["crossref"],
       "find-biomedical": ["pubmed", "semantic-scholar"],
-      "general-web-supplement": ["web-search", "dokobot"]
+      "general-web-supplement": ["anysearch", "web-search", "dokobot"],
+      "deep-web-search": ["anysearch"],
+      "extract-full-page": ["anysearch", "dokobot"]
     },
     "by_source_type": {
       "journal-article": ["semantic-scholar", "openalex", "crossref"],
@@ -275,7 +304,7 @@
       "book-chapter": ["openalex", "google-books"],
       "dissertation": ["openalex", "cnki-fallback"],
       "review": ["semantic-scholar", "pubmed", "openalex"],
-      "report": ["openalex", "web-search"],
+      "report": ["openalex", "anysearch", "web-search"],
       "chinese-article": ["openalex", "cnki-fallback", "wanfang-fallback"]
     },
     "fallback_chain": "Tier 1 API → Tier 2 专用源 → Tier 3 通用搜索 → 标记为 'needs-verification'"
