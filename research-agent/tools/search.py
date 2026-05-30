@@ -27,6 +27,11 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 SOURCES_PATH = os.path.join(PROJECT_DIR, "sources.json")
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def load_sources():
     with open(SOURCES_PATH, "r", encoding="utf-8") as f:
@@ -225,7 +230,7 @@ def search_openalex(config, query, limit=10, year_from=None, lang=None):
             "title": work.get("title", ""),
             "authors": authors,
             "year": work.get("publication_year"),
-            "abstract": work.get("abstract", ""),
+            "abstract": openalex_abstract(work),
             "citation_count": work.get("cited_by_count"),
             "source_type": source_type,
             "venue": safe_venue(work),
@@ -248,7 +253,7 @@ def cite_openalex(config, paper_id, direction):
         results = []
         for ref_url in ref_ids:
             ref_data = json.loads(http_get(ref_url, rate_limit_delay_ms=tc["rate_limit_delay_ms"], max_retries=tc["max_retries"], timeout=tc["timeout"]))
-            results.extend(openalex_work_to_entry(ref_data))
+            results.append(openalex_work_to_entry(ref_data))
         return results
     return search_openalex_raw(url, config)
 
@@ -280,7 +285,7 @@ def openalex_work_to_entry(work):
         "title": work.get("title", ""),
         "authors": authors,
         "year": work.get("publication_year"),
-        "abstract": work.get("abstract", ""),
+        "abstract": openalex_abstract(work),
         "citation_count": work.get("cited_by_count"),
         "source_type": source_type,
         "venue": safe_venue(work),
@@ -739,6 +744,23 @@ def safe_venue(work):
     return src or ""
 
 
+def openalex_abstract(work):
+    abstract = work.get("abstract")
+    if abstract:
+        return abstract
+    inverted = work.get("inverted_abstract_index")
+    if not isinstance(inverted, dict):
+        return ""
+    positions = []
+    for word, indexes in inverted.items():
+        if not isinstance(indexes, list):
+            continue
+        for idx in indexes:
+            if isinstance(idx, int):
+                positions.append((idx, word))
+    return " ".join(word for _, word in sorted(positions))
+
+
 def normalize_source_type(pub_types):
     if not pub_types:
         return ""
@@ -763,7 +785,7 @@ def safe_parse_venue(paper):
 
 
 def sort_by_citation(results):
-    return sorted(results, key=lambda r: (r["citation_count"] is None, -(r["citation_count"] or 0)))
+    return sorted(results, key=lambda r: (r.get("citation_count") is None, -(r.get("citation_count") or 0)))
 
 
 def apply_year_filter(results, year_from):
@@ -802,6 +824,12 @@ def main():
     config = load_source_config(args.source)
 
     if args.command == "search":
+        if args.source not in SEARCH_FUNCS:
+            print(json.dumps({
+                "error": f"search 不支持数据源: {args.source}",
+                "available": sorted(SEARCH_FUNCS.keys()),
+            }, ensure_ascii=False))
+            sys.exit(1)
         results = SEARCH_FUNCS[args.source](config, args.query, limit=args.limit, year_from=args.year_from, lang=args.lang)
         results = apply_year_filter(results, args.year_from)
         results = sort_by_citation(results)
@@ -816,6 +844,12 @@ def main():
         results = sort_by_citation(results)
 
     elif args.command == "lookup":
+        if args.source not in LOOKUP_FUNCS:
+            print(json.dumps({
+                "error": f"lookup 不支持数据源: {args.source}",
+                "available": sorted(LOOKUP_FUNCS.keys()),
+            }, ensure_ascii=False))
+            sys.exit(1)
         results = LOOKUP_FUNCS[args.source](config, args.paper_id)
 
     print(json.dumps(results, ensure_ascii=False, indent=2))

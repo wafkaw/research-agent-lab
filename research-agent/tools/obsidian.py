@@ -29,6 +29,11 @@ from datetime import datetime, timezone
 
 DEFAULT_VAULT = os.path.expanduser("~/Desktop/ob_local")
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def slugify(text):
     """文件名安全化"""

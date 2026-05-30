@@ -18,6 +18,11 @@ from datetime import datetime, timezone
 
 RESEARCH_DIR = "research"
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 def get_state_path(slug):
     return os.path.join(RESEARCH_DIR, slug, "state.json")
@@ -134,7 +139,12 @@ def cmd_log(slug, message):
     print(f"📝 日志已添加")
 
 
-def cmd_init(slug, topic):
+def cmd_init(slug, topic, force=False):
+    state_path = get_state_path(slug)
+    if os.path.exists(state_path) and not force:
+        print(f"❌ 研究项目 '{slug}' 已存在。使用 --force 才能覆盖 state.json")
+        sys.exit(1)
+
     os.makedirs(os.path.join(RESEARCH_DIR, slug, "sources"), exist_ok=True)
     os.makedirs(os.path.join(RESEARCH_DIR, slug, "notes"), exist_ok=True)
     os.makedirs(os.path.join(RESEARCH_DIR, slug, "drafts"), exist_ok=True)
@@ -207,9 +217,9 @@ if __name__ == "__main__":
 
     elif command == "init":
         if len(sys.argv) < 4:
-            print("Usage: python manage-state.py init <slug> <topic>")
+            print("Usage: python manage-state.py init <slug> <topic> [--force]")
             sys.exit(1)
-        cmd_init(sys.argv[2], sys.argv[3])
+        cmd_init(sys.argv[2], sys.argv[3], force="--force" in sys.argv[4:])
 
     else:
         print(f"❌ 未知命令: {command}")

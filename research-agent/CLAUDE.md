@@ -79,3 +79,10 @@ research/{slug}/
 ## Quality Standards
 
 Each phase has defined quality gates (see README.md for the full table). Phase advancement requires user sign-off. The system supports backtracking — if a later phase reveals gaps, you can return to an earlier stage.
+
+### ⛔ Phase Gate Enforcement Rules
+
+1. **Quality gate is mandatory, not optional.** Between every phase, run `python tools/quality-gate.py check <slug> <phase>`. If it returns FAIL, fix all issues before advancing. Never skip the gate.
+2. **Foundational paper audit.** During Phase 1 topic definition, identify the 1-3 "must-cite" foundational papers for the field. During Phase 2, verify each has a source file (not just a mention in synthesis). During Phase 4 synthesis, cross-reference the academic lineage against actual source files — "cited in synthesis" ≠ "in the library."
+3. **Year filter discipline.** At least one search query per project must run without `--year-from` filter to capture foundational literature. Year filters are for frontier searches only — never apply them universally.
+4. **Phase transition checklist.** Before advancing: (a) run quality-gate, (b) if FAIL: fix and re-run, (c) confirm with user before next phase.
